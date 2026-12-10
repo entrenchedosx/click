@@ -3814,14 +3814,49 @@ class Option(Parameter):
         return value
 
     def get_error_hint(self, ctx: Context | None) -> str:
+        """Get a stringified version of the param for use in error messages.
+
+        .. versionchanged:: 9.0
+            The hint names the environment variable derived from
+            ``auto_envvar_prefix`` when ``show_envvar`` is set, the same as the
+            help page does.
+        """
         result = super().get_error_hint(ctx)
-        if self.show_envvar and self.envvar:
-            envvars = [self.envvar] if isinstance(self.envvar, str) else self.envvar
-            # An environment variable is allowed to feature a space or a comma on all
-            # platforms, hence the quotes around each.
-            var_str = ", ".join(f"'{var}'" for var in envvars)
-            result += f" (env var: {var_str})"
+
+        if self.show_envvar:
+            envvars = self._get_envvar_names(ctx)
+
+            if envvars:
+                # An environment variable is allowed to feature a space or a
+                # comma on all platforms, hence the quotes around each.
+                var_str = ", ".join(f"'{var}'" for var in envvars)
+                result += f" (env var: {var_str})"
+
         return result
+
+    def _get_envvar_names(self, ctx: Context | None) -> tuple[str, ...]:
+        """Return the environment variables that can supply this option.
+
+        This is the variable declared with ``envvar``, or the one derived from
+        ``auto_envvar_prefix`` for a parameter that reads the prefix.
+        """
+        envvar = self.envvar
+
+        if not envvar and (
+            ctx is not None
+            and self.allow_from_autoenv
+            and ctx.auto_envvar_prefix is not None
+            and self.name
+        ):
+            envvar = f"{ctx.auto_envvar_prefix}_{self.name.upper()}"
+
+        if not envvar:
+            return ()
+
+        if isinstance(envvar, str):
+            return (envvar,)
+
+        return tuple(str(d) for d in envvar)
 
     def _check_name_is_normalized(self, name: str, decls: cabc.Sequence[str]) -> None:
         """Warn about an explicit name Click 9.0 will spell differently.
@@ -3970,20 +4005,10 @@ class Option(Parameter):
         extra: types.OptionHelpExtra = {}
 
         if self.show_envvar:
-            envvar = self.envvar
+            envvars = self._get_envvar_names(ctx)
 
-            if not envvar and (
-                self.allow_from_autoenv
-                and ctx.auto_envvar_prefix is not None
-                and self.name
-            ):
-                envvar = f"{ctx.auto_envvar_prefix}_{self.name.upper()}"
-
-            if envvar:
-                if isinstance(envvar, str):
-                    extra["envvars"] = (envvar,)
-                else:
-                    extra["envvars"] = tuple(str(d) for d in envvar)
+            if envvars:
+                extra["envvars"] = envvars
 
         # Temporarily enable resilient parsing to avoid type casting
         # failing for the default. Might be possible to extend this to
